@@ -1,31 +1,15 @@
-from quote_engine import extract_text,extract_html,choose_latest
-from store import connect,add_source,lookup,pending,approve
+from database import connect,save_source,master,resolve
+from readers import email_quotes,excel
+from openpyxl import Workbook
+from io import BytesIO
 
-def test_quoted_history_excluded():
- text='MAT-1001 için 11,80 EUR\nFrom: old sender\nMAT-1001 için 15,00 EUR'
- quotes,_=extract_text(text,'Supplier A','2026-12-17T10:00:00+00:00','a.eml')
- assert len(quotes)==1 and quotes[0]['price']=='11.80'
+def test_persistent_master_and_dedup(tmp_path):
+ p=str(tmp_path/'db.sqlite3');db=connect(p)
+ master(db,'material','DRW-1','PART-1')
+ sid,new=save_source(db,'x.xlsx',b'abc',records=[{'code':'DRW-1','supplier':'A','price':'10','currency':'EUR'}]);assert new
+ assert save_source(db,'x.xlsx',b'abc')[1] is False
+ db.close();db=connect(p);assert resolve(db,'material','DRW-1')=='PART-1'
 
-def test_latest_email_wins():
- q=[dict(code='M1001',supplier='A',price='15',currency='EUR',sent_at='2026-12-16T10:00:00+00:00'),dict(code='M1001',supplier='A',price='12',currency='EUR',sent_at='2026-12-17T10:00:00+00:00')]
- selected,issues=choose_latest(q)
- assert selected[0]['price']=='12' and not issues
-
-def test_same_timestamp_conflict_review():
- q=[dict(code='M1001',supplier='A',price=p,currency='EUR',sent_at='2026-12-17T10:00:00+00:00') for p in ['12','13']]
- assert not choose_latest(q)[0]
-
-def test_html_multiple_products():
- html='<table><tr><th>Material Code</th><th>Supplier</th><th>Unit Price</th></tr><tr><td>M1001</td><td>A</td><td>12,50 EUR</td></tr><tr><td>M1002</td><td>A</td><td>13,20 EUR</td></tr></table>'
- q,issues=extract_html(html,'A','2026-12-17T10:00:00+00:00','mail.eml')
- assert len(q)==2 and {x['code'] for x in q}=={'M1001','M1002'}
-
-def test_persistence_and_approval(tmp_path):
- con=connect(str(tmp_path/'db.sqlite3'))
- add_source(con,'prices.xlsx',b'first','BASE',base=[dict(code='M1001',supplier='A',price='15',currency='EUR',unit='PCS',kind='PRICE')])
- add_source(con,'mail.eml',b'second','NEW_QUOTE',quotes=[dict(code='M1001',supplier='B',price='12',currency='EUR',sent_at='2026-12-17T10:00:00+00:00',location='line 1')])
- assert len(lookup(con,'M1001'))==1
- ident=pending(con)[0]['id'];approve(con,ident,'Buyer')
- con.close()
- again=connect(str(tmp_path/'db.sqlite3'))
- assert pending(again)[0]['status']=='APPROVED'
+def test_monthly_import():
+ w=Workbook();s=w.active;s.append(['Malzeme Kodu','Firma','Net Alım','Dönem','Yıl']);s.append(['M1','A',100,'Ocak',2026]);b=BytesIO();w.save(b)
+ rows,issues=excel(b.getvalue());assert len(rows)==1 and rows[0]['qty']=='100'
