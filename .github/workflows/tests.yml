@@ -1,4 +1,4 @@
-name: Quick Quote Tests
+name: Quick Quote CI
 on: [push, pull_request]
 jobs:
   test:
